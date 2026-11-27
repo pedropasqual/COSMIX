@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>COSMIX</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root{--neon:#39ffb6;--cy:#4fd8ff;--tx:#e8f4ff;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0;background:#000;overflow:hidden}
+body{font-family:'Orbitron','Trebuchet MS',system-ui,sans-serif;color:var(--tx);touch-action:none;user-select:none;-webkit-user-select:none}
+#wrap{width:100%;height:100%;display:grid;place-items:center}
+#stage{position:relative;overflow:hidden;background:#050818;box-shadow:0 0 40px #0a3a5a}
+canvas{width:100%;height:100%;display:block}
+.scr{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.9em;background:rgba(3,6,22,.74);opacity:0;pointer-events:none;transition:opacity .35s;text-align:center;padding:0 8%}
+.scr.on{opacity:1;pointer-events:auto}
+h1{font-size:5.4em;margin:0;letter-spacing:.14em;color:var(--neon);text-shadow:0 0 .35em var(--neon),0 0 1.1em #087}
+h2{font-size:2.6em;margin:0 0 .2em;letter-spacing:.08em;color:var(--cy);text-shadow:0 0 .5em #0af}
+p,li{font-size:1.05em;line-height:1.7;margin:0}
+ol{margin:0;padding:0;list-style-position:inside}
+.big{font-size:1.6em;color:var(--neon)}
+button{font:inherit;font-size:1.1em;font-weight:800;letter-spacing:.1em;min-width:13em;padding:.7em 1.4em;border:2px solid var(--cy);border-radius:.4em;background:rgba(79,216,255,.08);color:var(--tx);cursor:pointer;transition:transform .12s,background .12s,box-shadow .12s}
+button:hover,button:focus-visible{background:rgba(79,216,255,.25);box-shadow:0 0 1em var(--cy);transform:scale(1.04);outline:none}
+#pb{position:absolute;right:3%;top:1.2%;min-width:0;width:2.6em;height:2.6em;padding:0;font-size:1em;display:none;border-radius:50%}
+.rec{color:#ffd84f;font-size:1.3em;display:none}
+@media (prefers-reduced-motion:reduce){.scr,button{transition:none}}
+</style></head><body>
+<div id="wrap"><div id="stage">
+<canvas id="cv"></canvas>
+<button id="pb" data-a="pause" aria-label="Pausar">II</button>
+<div class="scr on" id="m"><h1>COSMIX</h1><p>Destrua os asteroides e sobreviva.</p><p id="mb" class="big"></p>
+<button data-a="start">INICIAR</button><button data-a="how">COMO JOGAR</button><button data-a="rec">RECORDES</button></div>
+<div class="scr" id="h"><h2>COMO JOGAR</h2>
+<p>Mover: W A S D ou setas<br>Atirar: barra de espaço<br>Pausar: ESC ou P<br>Toque: arraste para mover (a nave atira sozinha)</p>
+<p>Grandes valem 10 pontos, médios 20 e pequenos 30. Cada asteroide se parte em dois menores.<br>
+Itens: S escudo (5 s), 3 tiro triplo (7 s), » velocidade (6 s).<br>Você tem 3 vidas. Limpe todos os fragmentos para avançar de fase.</p>
+<button data-a="menu">VOLTAR</button></div>
+<div class="scr" id="r"><h2>RECORDES</h2><ol id="rl"></ol><button data-a="menu">VOLTAR</button></div>
+<div class="scr" id="p"><h2>JOGO PAUSADO</h2><button data-a="resume">CONTINUAR</button><button data-a="restart">REINICIAR</button><button data-a="menu">MENU INICIAL</button></div>
+<div class="scr" id="l"><h2>FASE CONCLUÍDA</h2><p class="big">Pontuação: <span id="ls">0</span></p><button data-a="next">PRÓXIMA FASE</button></div>
+<div class="scr" id="o"><h2>FIM DE JOGO</h2><p class="big">Pontuação final: <span id="os">0</span></p><p>Recorde: <span id="ob">0</span></p><p class="rec" id="onr">NOVO RECORDE!</p>
+<button data-a="restart">JOGAR NOVAMENTE</button><button data-a="menu">MENU INICIAL</button></div>
+</div></div>
+<script>
+const $=id=>document.getElementById(id),cv=$('cv'),c=cv.getContext('2d'),st=$('stage');
+const W=1280,H=720,HUD=72;cv.width=W;cv.height=H;
+function fit(){const w=$('wrap').clientWidth,h=$('wrap').clientHeight,sw=Math.min(w,h*16/9),sh=sw*9/16;st.style.width=sw+'px';st.style.height=sh+'px';st.style.fontSize=sh/45+'px'}
+addEventListener('resize',fit);fit();
+const rnd=(a,b)=>a+Math.random()*(b-a),pick=a=>a[Math.floor(Math.random()*a.length)],clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+// ---------- recordes (localStorage com fallback em memória) ----------
+let scores=[];try{scores=JSON.parse(localStorage.getItem('cosmix')||'[]')}catch(e){}
+const saveScores=()=>{try{localStorage.setItem('cosmix',JSON.stringify(scores))}catch(e){}};
+// ---------- dados ----------
+const SZ={L:{d:102,v:.10*H,p:10,n:'M'},M:{d:67,v:.14*H,p:20,n:'S'},S:{d:38,v:.20*H,p:30}};
+const IT=[{n:'S',c:'#4fd8ff',k:'sh',d:5},{n:'3',c:'#39ffb6',k:'tr',d:7},{n:'»',c:'#ffd84f',k:'sp',d:6}];
+const NAMES={sh:'ESCUDO',tr:'TIRO TRIPLO',sp:'VELOCIDADE'};
+let S='menu',lvl=1,score=0,lives=3,ship,ast=[],bul=[],items=[],parts=[],t=0,pop=0,cd=0,clearT=0,overT=0,tg=null;
+const keys={},mult=()=>Math.min(2,1+.1*(lvl-1));
+// ---------- fundo pré-renderizado ----------
+const bgc=document.createElement('canvas');bgc.width=W;bgc.height=H;
+(()=>{const b=bgc.getContext('2d'),g=b.createLinearGradient(0,0,0,H);g.addColorStop(0,'#04061a');g.addColorStop(1,'#0b1236');b.fillStyle=g;b.fillRect(0,0,W,H);
+[[1060,200,130,'#7a4dff'],[170,570,80,'#19b8a6'],[600,110,38,'#ff7a4d']].forEach(([x,y,r,col])=>{const q=b.createRadialGradient(x-r*.3,y-r*.3,r*.1,x,y,r);q.addColorStop(0,col);q.addColorStop(1,'#04061a');b.globalAlpha=.28;b.fillStyle=q;b.beginPath();b.arc(x,y,r,0,7);b.fill()})})();
+const stars=Array.from({length:100},()=>({x:rnd(0,W),y:rnd(0,H),z:rnd(.2,1)}));
+// ---------- fábricas ----------
+function mkAst(k,x,y,a){const s=SZ[k],sp=s.v*mult()*rnd(.85,1.15);
+ return{k,x,y,r:s.d/2,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,rot:rnd(0,6.28),vr:rnd(-1.3,1.3),sh:Array.from({length:Math.floor(rnd(9,13))},()=>rnd(.75,1.1)),col:pick(['#8a8f99','#8b6a4e','#c9803a'])}}
+function newShip(){return{x:W/2,y:H*.82,vx:0,vy:0,w:58,h:58,inv:0,sh:0,tr:0,sp:0,fl:0,dead:false}}
+function startLevel(){ast=[];bul=[];items=[];clearT=0;const n=5+2*(lvl-1);
+ for(let i=0;i<n;i++){let x,y;do{x=rnd(0,W);y=rnd(HUD,H*.6)}while(Math.hypot(x-ship.x,y-ship.y)<260);ast.push(mkAst('L',x,y,rnd(.4,2.7)))}}
+function newGame(){lvl=1;score=0;lives=3;ship=newShip();parts=[];t=0;pop=0;cd=0;tg=null;startLevel();go('play')}
+// ---------- telas ----------
+const MAP={menu:'m',how:'h',rec:'r',pause:'p',level:'l',over:'o'};
+function go(s){S=s;for(const e of document.querySelectorAll('.scr'))e.classList.toggle('on',e.id===MAP[s]);
+ $('pb').style.display=s==='play'?'block':'none';
+ if(s==='menu')$('mb').textContent=scores[0]?'Recorde: '+scores[0]:'';
+ if(s!=='play'){for(const k in keys)keys[k]=false;tg=null}}
+function fillRec(){$('rl').innerHTML=scores.length?scores.map(v=>'<li>'+v+' pontos</li>').join(''):'<li>Nenhuma partida ainda.</li>'}
+const act={start:newGame,restart:newGame,how:()=>go('how'),rec:()=>{fillRec();go('rec')},menu:()=>go('menu'),resume:()=>go('play'),pause:()=>go('pause'),
+ next:()=>{lvl++;ship.inv=1.5;startLevel();go('play')}};
+document.addEventListener('click',e=>{const a=e.target.closest('[data-a]');if(a)act[a.dataset.a]()});
+function finish(){const rec=score>0&&score>(scores[0]||0);scores.push(score);scores.sort((a,b)=>b-a);scores=scores.slice(0,5);saveScores();
+ $('os').textContent=score;$('ob').textContent=scores[0];$('onr').style.display=rec?'block':'none';go('over')}
+// ---------- entrada ----------
+const KM={KeyW:'U',ArrowUp:'U',KeyS:'D',ArrowDown:'D',KeyA:'L',ArrowLeft:'L',KeyD:'R',ArrowRight:'R',Space:'F'};
+addEventListener('keydown',e=>{if(KM[e.code]){keys[KM[e.code]]=true;e.preventDefault()}
+ if((e.code==='Escape'||e.code==='KeyP')&&!e.repeat){if(S==='play')go('pause');else if(S==='pause')go('play')}});
+addEventListener('keyup',e=>{if(KM[e.code])keys[KM[e.code]]=false});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&S==='play')go('pause')});
+function pt(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*W,y:(e.clientY-r.top)/r.height*H}}
+cv.addEventListener('pointerdown',e=>{if(S==='play'){tg=pt(e);cv.setPointerCapture(e.pointerId)}});
+cv.addEventListener('pointermove',e=>{if(tg)tg=pt(e)});
+['pointerup','pointercancel'].forEach(n=>cv.addEventListener(n,()=>{tg=null}));
+// ---------- efeitos ----------
+function boom(x,y,r,col,n){n=Math.min(n||Math.round(r/2.5),40);for(let i=0;i<n&&parts.length<400;i++){const a=rnd(0,6.28),v=rnd(40,260);
+ parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:0,m:rnd(.3,.7),c:pick([col,'#ffb347','#fff2c0']),s:rnd(2,4.5)})}}
+function upParts(dt){for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.l+=dt;if(p.l>=p.m){parts.splice(i,1);continue}p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=1-1.5*dt;p.vy*=1-1.5*dt}}
+function upStars(dt){for(const s of stars){s.y+=s.z*30*dt;if(s.y>H){s.y=0;s.x=rnd(0,W)}}}
+function moveAst(dt){for(const a of ast){a.x+=a.vx*dt;a.y+=a.vy*dt;a.rot+=a.vr*dt;const m=a.r;
+ if(a.x<-m)a.x=W+m;else if(a.x>W+m)a.x=-m;if(a.y<-m)a.y=H+m;else if(a.y>H+m)a.y=-m}}
+// ---------- lógica ----------
+function addScore(p){score+=p;pop=.25}
+function breakAst(j){const a=ast.splice(j,1)[0],s=SZ[a.k];addScore(s.p);boom(a.x,a.y,a.r,a.col);
+ if(s.n){const b=rnd(0,6.28);for(let q=0;q<2;q++)ast.push(mkAst(s.n,a.x+rnd(-6,6),a.y+rnd(-6,6),b+q*Math.PI))}
+ if(Math.random()<.12)items.push({x:a.x,y:a.y,k:Math.floor(rnd(0,3)),r:22,t:0})}
+function hurt(){lives--;ship.fl=.4;boom(ship.x,ship.y,40,'#ff5050');
+ if(lives<=0){ship.dead=true;overT=.9;boom(ship.x,ship.y,120,'#ff5050',40)}else ship.inv=1.5}
+function fire(){const y=ship.y-ship.h/2,vy=-.7*H;bul.push({x:ship.x,y,vx:0,vy});
+ if(ship.tr>0){bul.push({x:ship.x-10,y:y+8,vx:-140,vy:vy*.97},{x:ship.x+10,y:y+8,vx:140,vy:vy*.97})}
+ for(let i=0;i<3&&parts.length<400;i++)parts.push({x:ship.x,y,vx:rnd(-60,60),vy:rnd(-80,0),l:0,m:.2,c:'#4fd8ff',s:2})}
+function update(dt){t+=dt;pop=Math.max(0,pop-dt);upStars(dt);upParts(dt);moveAst(dt);
+ if(ship.dead){overT-=dt;if(overT<=0)finish();return}
+ const s=ship;let tx=(keys.R?1:0)-(keys.L?1:0),ty=(keys.D?1:0)-(keys.U?1:0);
+ if(tg){const ex=tg.x-s.x,ey=tg.y-70-s.y,d=Math.hypot(ex,ey);if(d>4){const k=Math.min(1,d/50);tx=ex/d*k;ty=ey/d*k}}
+ const m=Math.hypot(tx,ty);if(m>1){tx/=m;ty/=m}
+ const sp=.36*W*(s.sp>0?1.5:1),a=1-Math.exp(-14*dt);
+ s.vx+=(tx*sp-s.vx)*a;s.vy+=(ty*sp-s.vy)*a;
+ s.x=clamp(s.x+s.vx*dt,.03*W,.97*W);s.y=clamp(s.y+s.vy*dt,HUD+s.h/2,H-s.h/2-6);
+ for(const k of['inv','sh','tr','sp','fl'])s[k]=Math.max(0,s[k]-dt);
+ cd-=dt;if((keys.F||tg)&&cd<=0){fire();cd=.25}
+ for(let i=bul.length-1;i>=0;i--){const b=bul[i];b.x+=b.vx*dt;b.y+=b.vy*dt;if(b.y<-20||b.x<-20||b.x>W+20)bul.splice(i,1)}
+ for(let i=bul.length-1;i>=0;i--){const b=bul[i];
+  for(let j=ast.length-1;j>=0;j--){const a=ast[j];if(Math.hypot(a.x-b.x,a.y-b.y)<a.r*.9+4){bul.splice(i,1);breakAst(j);break}}}
+ for(let i=items.length-1;i>=0;i--){const it=items[i];it.y+=80*dt;it.t+=dt;
+  if(Math.hypot(it.x-s.x,it.y-s.y)<it.r+s.w*.35){const d=IT[it.k];s[d.k]=d.d;items.splice(i,1)}else if(it.y>H+30)items.splice(i,1)}
+ if(s.inv<=0&&s.sh<=0)for(const a of ast)if(Math.hypot(a.x-s.x,a.y-s.y)<s.w*.32+a.r*.8){hurt();break}
+ if(!ast.length&&!ship.dead){clearT+=dt;if(clearT>.9){clearT=0;$('ls').textContent=score;go('level')}}}
+// ---------- desenho ----------
+function drawShip(){const s=ship;if(!s||s.dead)return;if(s.inv>0&&Math.floor(t*14)%2)return;
+ c.save();c.translate(s.x+(s.fl>0?rnd(-3,3):0),s.y);const w=s.w/2,h=s.h/2,f=10+Math.random()*12+(Math.hypot(s.vx,s.vy)>50?8:0);
+ c.fillStyle='#ff8a1e';c.beginPath();c.moveTo(-w*.35,h*.5);c.lineTo(0,h*.5+f);c.lineTo(w*.35,h*.5);c.fill();
+ c.fillStyle='#fff3a0';c.beginPath();c.moveTo(-w*.15,h*.5);c.lineTo(0,h*.5+f*.55);c.lineTo(w*.15,h*.5);c.fill();
+ c.shadowColor='#4fd8ff';c.shadowBlur=12;c.fillStyle=s.fl>0?'#ff5050':'#d8f2ff';c.strokeStyle='#4fd8ff';c.lineWidth=2;
+ c.beginPath();c.moveTo(0,-h);c.lineTo(w,h);c.lineTo(0,h*.45);c.lineTo(-w,h);c.closePath();c.fill();c.stroke();c.shadowBlur=0;
+ c.fillStyle='#2a6bff';c.beginPath();c.ellipse(0,-h*.1,w*.16,h*.3,0,0,7);c.fill();
+ if(s.sh>0&&(s.sh>1.5||Math.floor(t*10)%2)){c.strokeStyle='#4fd8ff';c.lineWidth=3;c.fillStyle='rgba(79,216,255,.15)';c.beginPath();c.arc(0,0,w*1.25,0,7);c.fill();c.stroke()}
+ c.restore()}
+function drawAst(a){c.save();c.translate(a.x,a.y);c.rotate(a.rot);c.fillStyle=a.col;c.strokeStyle='rgba(255,255,255,.35)';c.lineWidth=2;c.beginPath();
+ const n=a.sh.length;for(let i=0;i<n;i++){const an=i/n*6.283,r=a.r*a.sh[i];i?c.lineTo(Math.cos(an)*r,Math.sin(an)*r):c.moveTo(Math.cos(an)*r,Math.sin(an)*r)}
+ c.closePath();c.fill();c.stroke();c.fillStyle='rgba(0,0,0,.22)';c.beginPath();c.arc(a.r*.25,-a.r*.2,a.r*.22,0,7);c.fill();c.restore()}
+function hud(){c.fillStyle='rgba(0,0,0,.35)';c.fillRect(0,0,W,HUD);const fs=.024*H;c.font='800 '+fs+'px Orbitron,system-ui,sans-serif';c.textBaseline='middle';c.fillStyle='#e8f4ff';
+ c.save();c.translate(.03*W,HUD/2);const k=1+pop*2;c.scale(k,k);c.fillStyle=pop>0?'#39ffb6':'#e8f4ff';c.textAlign='left';c.fillText('PONTOS '+score,0,0);c.restore();
+ c.fillStyle='#e8f4ff';c.textAlign='center';c.fillText('FASE '+lvl,W/2,HUD/2);
+ c.textAlign='right';c.fillStyle='#ff5a7a';c.fillText('VIDAS '+'♥'.repeat(Math.max(0,lives)),W-.03*W-50,HUD/2);
+ let x=.03*W;c.textAlign='left';c.font='700 14px Orbitron,system-ui,sans-serif';
+ for(const d of IT){const v=ship[d.k];if(v>0){c.fillStyle=d.c;c.fillText(NAMES[d.k]+' '+v.toFixed(1)+'s',x,HUD+18);x+=170}}}
+function draw(){c.drawImage(bgc,0,0);
+ for(const s of stars){c.globalAlpha=.3+s.z*.7;c.fillStyle='#fff';c.fillRect(s.x,s.y,s.z*2.2,s.z*2.2)}c.globalAlpha=1;
+ for(const a of ast)drawAst(a);
+ for(const it of items){const d=IT[it.k],p=1+Math.sin(it.t*6)*.08;c.save();c.translate(it.x,it.y);c.scale(p,p);c.strokeStyle=d.c;c.fillStyle='rgba(5,8,24,.8)';c.lineWidth=3;
+  c.beginPath();c.arc(0,0,it.r,0,7);c.fill();c.stroke();c.fillStyle=d.c;c.font='800 22px Orbitron,system-ui,sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(d.n,0,1);c.restore()}
+ c.shadowColor='#39ffb6';c.shadowBlur=12;c.fillStyle='#8dffd9';for(const b of bul)c.fillRect(b.x-3.5,b.y-8,7,16);c.shadowBlur=0;
+ if(S==='play'||S==='pause'||S==='level')drawShip();
+ for(const p of parts){c.globalAlpha=1-p.l/p.m;c.fillStyle=p.c;c.fillRect(p.x,p.y,p.s,p.s)}c.globalAlpha=1;
+ if(S==='play'||S==='pause'||S==='level'||S==='over')hud()}
+// ---------- loop ----------
+let last=performance.now();
+function loop(n){const dt=Math.min(.05,(n-last)/1000);last=n;
+ if(S==='play')update(dt);else if(S!=='pause'){upStars(dt);upParts(dt);if(S!=='level')moveAst(dt)}
+ draw();requestAnimationFrame(loop)}
+ship=newShip();startLevel();go('menu');requestAnimationFrame(loop);
+</script></body></html>
